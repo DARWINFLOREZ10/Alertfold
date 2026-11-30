@@ -3,6 +3,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.responses import RedirectResponse
 
 from . import __version__
 from .bootstrap import ensure_tenant
@@ -44,4 +45,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     install_error_handlers(app)
     for module in (health, services, events, incidents, outbox):
         app.include_router(module.router)
+
+    @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+    def index() -> RedirectResponse:
+        return RedirectResponse("/docs")
+
     return app

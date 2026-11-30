@@ -32,3 +32,10 @@ def test_migrations_upgrade_an_unversioned_database_once(tmp_path):
         conn.execute("PRAGMA user_version=0")
     app = create_app(Settings(db_path=str(path)))
     assert app.state.db.is_ready()
+
+
+def test_root_points_to_the_docs(tmp_path):
+    with TestClient(create_app(Settings(db_path=str(tmp_path / "root.db")))) as client:
+        response = client.get("/", follow_redirects=False)
+        assert response.status_code == 307
+        assert response.headers["location"] == "/docs"
