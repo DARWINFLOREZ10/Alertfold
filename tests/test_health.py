@@ -39,3 +39,10 @@ def test_root_points_to_the_docs(tmp_path):
         response = client.get("/", follow_redirects=False)
         assert response.status_code == 307
         assert response.headers["location"] == "/docs"
+
+
+def test_docs_offer_bearer_authorization(tmp_path):
+    with TestClient(create_app(Settings(db_path=str(tmp_path / "docs.db")))) as client:
+        schema = client.get("/openapi.json").json()
+    assert schema["components"]["securitySchemes"]["HTTPBearer"]["scheme"] == "bearer"
+    assert {"HTTPBearer": []} in schema["paths"]["/v1/incidents"]["get"]["security"]

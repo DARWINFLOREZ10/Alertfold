@@ -4,13 +4,18 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import Depends, Header
+from fastapi import Depends
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from .deps import DbDep
 from .errors import ApiError
 from .schemas import Role
 
 SIGNATURE_HEADER = "X-Alertfold-Signature"
+
+# auto_error=False keeps the 401 in my error shape instead of FastAPI's 403.
+# Declaring the scheme is what gives /docs its Authorize button.
+bearer = HTTPBearer(auto_error=False, description="Admin, responder or viewer API token")
 
 
 @dataclass(frozen=True)
@@ -31,10 +36,13 @@ def signature_matches(secret: str, body: bytes, signature: str) -> bool:
     return hmac.compare_digest(sign(secret, body), signature)
 
 
-def current_principal(db: DbDep, authorization: Annotated[str, Header()] = "") -> Principal:
-    scheme, _, token = authorization.partition(" ")
-    if scheme != "Bearer" or not token:
+def current_principal(
+    db: DbDep,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> Principal:
+    if credentials is None:
         raise ApiError(401, "unauthorized", "Bearer token required", {"WWW-Authenticate": "Bearer"})
+    token = credentials.credentials
     with db.connect() as conn:
         row = conn.execute(
             "SELECT tenant_id, role FROM api_keys WHERE token_hash = ?", (hash_token(token),)
