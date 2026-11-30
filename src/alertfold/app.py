@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from . import __version__
+from .bootstrap import ensure_tenant
 from .config import Settings
 from .db import Database
 from .errors import install_error_handlers
@@ -17,6 +18,8 @@ from .worker import run_embedded
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings: Settings = app.state.settings
     db: Database = app.state.db
+    if settings.bootstrap is not None:
+        await asyncio.to_thread(ensure_tenant, db, settings.bootstrap)
     stop = asyncio.Event()
     worker: asyncio.Task[None] | None = None
     if settings.embedded_worker:

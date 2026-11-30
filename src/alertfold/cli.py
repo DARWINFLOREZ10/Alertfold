@@ -3,15 +3,14 @@ import os
 import secrets
 import signal
 import threading
-import uuid
 from types import FrameType
 
 import uvicorn
 
+from .bootstrap import insert_tenant
 from .config import Settings
 from .db import Database
 from .log import configure_logging
-from .security import hash_token
 from .worker import run
 
 
@@ -64,19 +63,10 @@ def run_worker(settings: Settings) -> None:
 
 
 def bootstrap_tenant(settings: Settings, name: str) -> None:
-    db = Database(settings.db_path)
-    tenant_id = str(uuid.uuid4())
     token = secrets.token_urlsafe(32)
     webhook_secret = secrets.token_urlsafe(32)
-    with db.transaction() as conn:
-        conn.execute(
-            "INSERT INTO tenants (id, name, webhook_secret) VALUES (?, ?, ?)",
-            (tenant_id, name, webhook_secret),
-        )
-        conn.execute(
-            "INSERT INTO api_keys (token_hash, tenant_id, role) VALUES (?, ?, 'admin')",
-            (hash_token(token), tenant_id),
-        )
+    with Database(settings.db_path).transaction() as conn:
+        tenant_id = insert_tenant(conn, name, token, webhook_secret)
     print(f"TENANT_ID={tenant_id}\nADMIN_TOKEN={token}\nWEBHOOK_SECRET={webhook_secret}")
     print("Save these values securely; the admin token cannot be recovered.")
 
