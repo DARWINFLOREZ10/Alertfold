@@ -1,45 +1,68 @@
 """Outbox dispatcher. Delivery is at least once; receivers must deduplicate by ID."""
+
 import json
 import logging
 import time
-from datetime import datetime, timedelta, timezone
-from typing import Callable
+from collections.abc import Callable
+from datetime import timedelta
+from typing import Any
 
-from .db import Database
+from .db import Database, utcnow
+
+LEASE = timedelta(seconds=30)
+MAX_ATTEMPTS = 5
+MAX_BACKOFF_SECONDS = 300
+
+Deliver = Callable[[str, dict[str, Any]], None]
 
 logger = logging.getLogger("alertfold.worker")
 
 
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def dispatch_one(db: Database, deliver: Callable[[str, dict], None]) -> bool:
+def dispatch_one(db: Database, deliver: Deliver) -> bool:
     timestamp = utcnow()
     with db.transaction() as conn:
-        row = conn.execute("""SELECT id,payload,attempts FROM outbox
-            WHERE status IN ('pending','processing') AND due_at<=?
-            ORDER BY due_at,id LIMIT 1""", (timestamp.isoformat(),)).fetchone()
+        row = conn.execute(
+            "SELECT id, payload, attempts FROM outbox"
+            " WHERE status IN ('pending', 'processing') AND due_at <= ?"
+            " ORDER BY due_at, id LIMIT 1",
+            (timestamp.isoformat(),),
+        ).fetchone()
         if row is None:
             return False
-        conn.execute("UPDATE outbox SET status='processing',due_at=? WHERE id=?", ((timestamp + timedelta(seconds=30)).isoformat(), row["id"]))
-        message = dict(row)
+        conn.execute(
+            "UPDATE outbox SET status = 'processing', due_at = ? WHERE id = ?",
+            ((timestamp + LEASE).isoformat(), row["id"]),
+        )
+        message_id: str = row["id"]
+        payload = json.loads(row["payload"])
+        attempts: int = row["attempts"]
     try:
-        deliver(message["id"], json.loads(message["payload"]))
+        deliver(message_id, payload)
     except Exception:
-        attempts = message["attempts"] + 1
-        delay = min(2 ** attempts, 300)
-        status = "dead" if attempts >= 5 else "pending"
+        attempts += 1
+        delay = timedelta(seconds=min(2**attempts, MAX_BACKOFF_SECONDS))
+        status = "dead" if attempts >= MAX_ATTEMPTS else "pending"
         with db.transaction() as conn:
-            conn.execute("UPDATE outbox SET attempts=?,status=?,due_at=? WHERE id=? AND status='processing'", (attempts, status, (utcnow() + timedelta(seconds=delay)).isoformat(), message["id"]))
-        logger.exception("delivery_failed", extra={"message_id": message["id"], "attempts": attempts})
+            conn.execute(
+                "UPDATE outbox SET attempts = ?, status = ?, due_at = ?"
+                " WHERE id = ? AND status = 'processing'",
+                (attempts, status, (utcnow() + delay).isoformat(), message_id),
+            )
+        logger.exception(
+            "delivery_failed",
+            extra={"message_id": message_id, "attempts": attempts, "status": status},
+        )
     else:
         with db.transaction() as conn:
-            conn.execute("UPDATE outbox SET status='delivered',delivered_at=? WHERE id=? AND status='processing'", (utcnow().isoformat(), message["id"]))
+            conn.execute(
+                "UPDATE outbox SET status = 'delivered', delivered_at = ?"
+                " WHERE id = ? AND status = 'processing'",
+                (utcnow().isoformat(), message_id),
+            )
     return True
 
 
-def log_delivery(message_id: str, payload: dict) -> None:
+def log_delivery(message_id: str, payload: dict[str, Any]) -> None:
     logger.info("notification", extra={"message_id": message_id, "payload": payload})
 
 
