@@ -48,7 +48,7 @@ alertfold bootstrap --tenant demo
 alertfold serve --reload
 ```
 
-The bootstrap command prints an admin token and webhook secret once. In another terminal, `alertfold worker`, or start the API with `ALERTFOLD_EMBEDDED_WORKER=true` to run both in one process. Interactive docs: `http://127.0.0.1:8000/docs`. Liveness is `GET /health/live`; readiness, `GET /health/ready`, also checks that the database answers and the schema is at the current version.
+The bootstrap command prints an admin token and webhook secret once. In another terminal, `alertfold worker`, or start the API with `ALERTFOLD_EMBEDDED_WORKER=true` to run both in one process. Interactive docs: `http://127.0.0.1:8000/docs`; **Authorize** takes the admin token, and the endpoints can then be called from the page. Liveness is `GET /health/live`; readiness, `GET /health/ready`, also checks that the database answers and the schema is at the current version.
 
 With Docker: `docker compose up --build`, then `docker compose run --rm api alertfold bootstrap --tenant demo`.
 
