@@ -17,7 +17,9 @@ def main() -> None:
     settings = Settings.from_env()
     db = Database(settings.db_path)
     if args.command == "worker":
-        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+        logging.basicConfig(
+            level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
+        )
         run(db)
     else:
         tenant_id = str(uuid.uuid4())

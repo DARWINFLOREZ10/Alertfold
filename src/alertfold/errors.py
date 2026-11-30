@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from http import HTTPStatus
 from typing import Any
 
@@ -14,7 +15,7 @@ class ApiError(Exception):
         status_code: int,
         code: str,
         message: str,
-        headers: dict[str, str] | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
@@ -28,7 +29,7 @@ def error_response(
     code: str,
     message: str,
     details: Any = None,
-    headers: dict[str, str] | None = None,
+    headers: Mapping[str, str] | None = None,
 ) -> JSONResponse:
     error: dict[str, Any] = {"code": code, "message": message}
     if details is not None:
@@ -51,9 +52,7 @@ async def _http_error(_request: Request, exc: Exception) -> JSONResponse:
 
 async def _validation_error(_request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, RequestValidationError)
-    details = [
-        {"location": list(error["loc"]), "message": error["msg"]} for error in exc.errors()
-    ]
+    details = [{"location": list(error["loc"]), "message": error["msg"]} for error in exc.errors()]
     return error_response(422, "validation_error", "Request is invalid", jsonable_encoder(details))
 
 
