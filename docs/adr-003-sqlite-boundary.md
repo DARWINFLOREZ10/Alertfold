@@ -18,3 +18,5 @@ These invariants have to survive a move to PostgreSQL:
 ## Consequences
 
 Tests run without a database service. They do not prove row-level security, multi-host leasing, or load. A second API process against this file would be an operational mistake, not a configuration this project supports.
+
+On Render each service has its own filesystem, so the worker runs inside the API process there. [ADR 004](adr-004-embedded-worker.md) records that choice; it keeps this boundary instead of widening it.
