@@ -4,6 +4,8 @@
 
 Incident intake for alerts that arrive more than once. I deduplicate events, group a storm into one open incident, and record a notification intent in the same transaction as the incident.
 
+**Live:** https://alertfold.onrender.com (interactive docs at [/docs](https://alertfold.onrender.com/docs)). It runs on Render's free plan, so the first request after an idle period takes up to a minute and the demo data resets; see [Deploy](#deploy).
+
 **Status:** I built this as a portfolio system. One host, SQLite, a log-only delivery adapter. It is not a production on-call platform.
 
 ## Problem
