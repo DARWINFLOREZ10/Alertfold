@@ -1,8 +1,11 @@
 """Outbox dispatcher. Delivery is at least once; receivers must deduplicate by ID."""
 
+import asyncio
+import contextlib
 import json
 import logging
-import time
+import sqlite3
+import threading
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -66,7 +69,46 @@ def log_delivery(message_id: str, payload: dict[str, Any]) -> None:
     logger.info("notification", extra={"message_id": message_id, "payload": payload})
 
 
-def run(db: Database, interval: float = 1.0) -> None:
-    while True:
-        if not dispatch_one(db, log_delivery):
-            time.sleep(interval)
+def run(
+    db: Database,
+    stop: threading.Event,
+    deliver: Deliver = log_delivery,
+    interval: float = 1.0,
+) -> None:
+    """Dispatch in the calling thread until `stop` is set (the `alertfold worker` command)."""
+    logger.info("worker_started", extra={"mode": "standalone", "interval": interval})
+    while not stop.is_set():
+        if not _dispatch_guarded(db, deliver):
+            stop.wait(interval)
+    logger.info("worker_stopped", extra={"mode": "standalone"})
+
+
+async def run_embedded(
+    db: Database,
+    stop: asyncio.Event,
+    deliver: Deliver = log_delivery,
+    interval: float = 1.0,
+) -> None:
+    """Dispatch from the API event loop until `stop` is set.
+
+    SQLite calls run in a thread so a slow delivery never blocks request
+    handling. Shutdown waits for the message in flight instead of cancelling
+    it, so a lease is never abandoned halfway through a write.
+    """
+    logger.info("worker_started", extra={"mode": "embedded", "interval": interval})
+    while not stop.is_set():
+        dispatched = await asyncio.to_thread(_dispatch_guarded, db, deliver)
+        if not dispatched:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), timeout=interval)
+    logger.info("worker_stopped", extra={"mode": "embedded"})
+
+
+def _dispatch_guarded(db: Database, deliver: Deliver) -> bool:
+    # A locked or briefly unavailable database must not end the loop; the
+    # lease makes the next attempt safe.
+    try:
+        return dispatch_one(db, deliver)
+    except sqlite3.Error:
+        logger.exception("dispatch_failed")
+        return False

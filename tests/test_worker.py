@@ -1,10 +1,11 @@
 import json
 import logging
+import threading
 from datetime import UTC, datetime
 
 from alertfold.db import Database
 from alertfold.log import JsonFormatter
-from alertfold.worker import dispatch_one
+from alertfold.worker import dispatch_one, run
 
 
 def test_worker_retries_then_delivers(tmp_path):
@@ -79,3 +80,10 @@ def test_log_lines_are_json_with_extra_fields():
     assert entry["logger"] == "alertfold.worker"
     assert entry["level"] == "info"
     assert entry["message_id"] == "m1"
+
+
+def test_standalone_worker_returns_once_stopped(tmp_path):
+    db = Database(str(tmp_path / "stop.db"))
+    stop = threading.Event()
+    stop.set()
+    run(db, stop, interval=0.01)
