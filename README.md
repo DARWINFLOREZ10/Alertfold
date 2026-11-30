@@ -19,7 +19,7 @@ flowchart LR
   subgraph Process[alertfold serve]
     API[FastAPI] --- Worker[Outbox worker]
   end
-  API --> DB[(SQLite on one disk)]
+  API --> DB[(SQLite file)]
   Worker --> DB
   Worker --> Delivery[Log adapter]
 ```
@@ -29,7 +29,7 @@ flowchart LR
 - **Tenancy.** API tokens are stored as SHA-256 hashes and carry `viewer`, `responder`, or `admin`. Queries constrain on `tenant_id`. Webhooks use a per-tenant HMAC secret, compared in constant time. Bodies over 64 KiB are rejected before the signature check.
 - **Conflicts.** Acknowledge and resolve require the current version. A stale write returns 409. The transition and its outbox row commit together.
 - **Delivery.** The worker leases a due row for 30 seconds, retries with capped backoff, and marks the message `dead` after five failures. `POST /v1/outbox/{id}/requeue` (admin) puts a dead message back to `pending` with attempts reset. The adapter logs the payload. A real receiver should dedupe on the outbox id.
-- **One process.** With `ALERTFOLD_EMBEDDED_WORKER=true` the worker runs inside the API lifespan and stops with it, waiting for the message in flight. That is how it runs on Render, where the disk belongs to one service. `alertfold worker` runs the same loop on its own for local work.
+- **One process.** With `ALERTFOLD_EMBEDDED_WORKER=true` the worker runs inside the API lifespan and stops with it, waiting for the message in flight. That is how it runs on Render, where each service has its own filesystem. `alertfold worker` runs the same loop on its own for local work.
 - **Errors and logs.** Every error body is `{"error": {"code": ..., "message": ...}}`, with `details` on validation errors. The API, uvicorn and the worker write one JSON object per line.
 
 The code is split by concern under `src/alertfold/`: `config` reads and validates the environment, `security` owns tokens, roles and HMAC, `routes/` holds one module per resource, `db` owns the schema and its version, and `worker` owns dispatch.
@@ -75,7 +75,9 @@ Move an incident with `POST /v1/incidents/{id}/acknowledge` then `/resolve`, bod
 
 ## Deploy
 
-`render.yaml` is a Render Blueprint for one Docker web service with a 1 GB persistent disk at `/app/data`, the embedded worker on, and `/health/ready` as the health check. A disk needs a paid instance type, so the Blueprint asks for `starter`, and a service with a disk runs as one instance.
+`render.yaml` is a Render Blueprint for one Docker web service on the free instance type, with the embedded worker on and `/health/ready` as the health check.
+
+I chose the free plan for the live demo and accepted what it costs: there is no persistent disk, so the SQLite file lives in the container and is gone after every deploy and every idle spin-down. The startup bootstrap is what makes that acceptable. Each start recreates the configured tenant and admin token from the environment, so the same credentials always work, and only services and incidents from earlier sessions disappear. The first request after an idle period waits for the instance to start.
 
 1. Generate the admin token and webhook secret, once each:
    ```bash
@@ -83,12 +85,12 @@ Move an incident with `POST /v1/incidents/{id}/acknowledge` then `/resolve`, bod
    ```
 2. In the Render dashboard choose **New > Blueprint**, connect this repository and select the `main` branch.
 3. Render reads `render.yaml` and asks for the three `sync: false` values: the tenant name and the two values from step 1. Keep them in a password manager; Render stores them, the database keeps only the token hash.
-4. Apply the Blueprint. On first start the service creates the tenant and the admin token. Later starts find them and change nothing, so the variables can stay set.
+4. Apply the Blueprint. Every start makes sure the tenant and the admin token exist. On the free plan the file is new each time, so they are created again with the same values; on a persistent disk later starts find them and change nothing. The variables stay set either way.
 5. Open `/health/ready` on the URL Render assigns, then set `BASE` to that URL and run the event example above.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `ALERTFOLD_DB` | `data/alertfold.db` (`/app/data/alertfold.db` in the image) | SQLite file. On Render it must live on the disk. |
+| `ALERTFOLD_DB` | `data/alertfold.db` (`/app/data/alertfold.db` in the image) | SQLite file. On the free Render plan it is reset on every start. |
 | `ALERTFOLD_EMBEDDED_WORKER` | `false` | Run the outbox worker inside the API process. |
 | `ALERTFOLD_WORKER_INTERVAL` | `1` | Seconds the worker waits when nothing is due. |
 | `ALERTFOLD_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. |
@@ -105,7 +107,7 @@ The three bootstrap variables are all set or all unset; a partial set stops the 
 
 ## Limits
 
-At-least-once delivery: a crash after the adapter runs and before `delivered` is written can send twice. Dead messages stay dead until an admin requeues them. SQLite and the log adapter are the scope, not a stepping stone that is already implied. More than one API or worker process needs PostgreSQL, a real lease, row-level security, and a receiver that dedupes. A deploy on Render stops the old process before the new one opens the disk, so intake has a short gap; monitors retry and `external_id` absorbs the replays. Tokens and the database file must not be committed. TLS ends at Render's proxy, or at a reverse proxy elsewhere.
+At-least-once delivery: a crash after the adapter runs and before `delivered` is written can send twice. Dead messages stay dead until an admin requeues them. SQLite and the log adapter are the scope, not a stepping stone that is already implied. More than one API or worker process needs PostgreSQL, a real lease, row-level security, and a receiver that dedupes. The live demo on Render's free plan keeps no data across restarts: deduplication and incident history only hold within one running instance. A durable deployment needs a persistent disk with one instance, which keeps every decision here unchanged. Tokens and the database file must not be committed. TLS ends at Render's proxy, or at a reverse proxy elsewhere.
 
 ## Decisions
 

@@ -2,7 +2,7 @@
 
 ## Context
 
-ADR 003 keeps SQLite and one host. Locally I run the API and the outbox worker as two processes that share a file on one disk. On Render a persistent disk attaches to exactly one service, so a separate background worker cannot open the same database file. A second database for the worker would break the rule that an incident and its outbox row commit together.
+ADR 003 keeps SQLite and one host. Locally I run the API and the outbox worker as two processes that share a file on one disk. On Render every service has its own filesystem, and a persistent disk, where one is used, attaches to exactly one service. A separate background worker could not open the API's database file. A second database for the worker would break the rule that an incident and its outbox row commit together.
 
 ## Decision
 
@@ -12,6 +12,6 @@ The API can run the worker inside its own process. With `ALERTFOLD_EMBEDDED_WORK
 
 ## Consequences
 
-Render runs one instance with the disk attached, and that instance owns every write. Delivery stops while the API is down or redeploying; due rows wait in the outbox and go out when the process returns, which is the point of the outbox. A deploy is a stop and a start, not a rolling swap, so there is a short gap in intake. Monitors retry and `external_id` absorbs the replays.
+Render runs one instance, and that instance owns every write. Delivery stops while the API is down or redeploying; due rows wait in the outbox and go out when the process returns, which is the point of the outbox. A deploy is a stop and a start, not a rolling swap, so there is a short gap in intake. Monitors retry and `external_id` absorbs the replays.
 
 The invariants from ADR 003 do not change. Moving to PostgreSQL removes the reason for this ADR: the worker would become its own service again with a real row lease, and `ALERTFOLD_EMBEDDED_WORKER` would stay off.
