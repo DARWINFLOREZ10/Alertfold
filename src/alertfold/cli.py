@@ -1,10 +1,10 @@
 import argparse
-import logging
 import secrets
 import uuid
 
 from .config import Settings
 from .db import Database
+from .log import configure_logging
 from .security import hash_token
 from .worker import run
 
@@ -17,9 +17,7 @@ def main() -> None:
     settings = Settings.from_env()
     db = Database(settings.db_path)
     if args.command == "worker":
-        logging.basicConfig(
-            level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
-        )
+        configure_logging(settings.log_level)
         run(db)
     else:
         tenant_id = str(uuid.uuid4())

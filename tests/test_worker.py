@@ -1,6 +1,9 @@
+import json
+import logging
 from datetime import UTC, datetime
 
 from alertfold.db import Database
+from alertfold.log import JsonFormatter
 from alertfold.worker import dispatch_one
 
 
@@ -65,3 +68,14 @@ def test_worker_moves_repeated_failures_to_dead(tmp_path):
             conn.execute("UPDATE outbox SET due_at=?", (datetime.now(UTC).isoformat(),))
     with db.connect() as conn:
         assert tuple(conn.execute("SELECT status,attempts FROM outbox").fetchone()) == ("dead", 5)
+
+
+def test_log_lines_are_json_with_extra_fields():
+    record = logging.makeLogRecord(
+        {"name": "alertfold.worker", "levelname": "INFO", "msg": "notification", "message_id": "m1"}
+    )
+    entry = json.loads(JsonFormatter().format(record))
+    assert entry["event"] == "notification"
+    assert entry["logger"] == "alertfold.worker"
+    assert entry["level"] == "info"
+    assert entry["message_id"] == "m1"
