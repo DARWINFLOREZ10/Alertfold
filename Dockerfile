@@ -3,7 +3,7 @@ WORKDIR /app
 COPY pyproject.toml ./
 COPY src ./src
 RUN pip install --no-cache-dir .
-RUN useradd --system --uid 10001 relayops && mkdir /app/data && chown relayops:relayops /app/data
-USER relayops
+RUN useradd --system --uid 10001 alertfold && mkdir /app/data && chown alertfold:alertfold /app/data
+USER alertfold
 EXPOSE 8000
-CMD ["uvicorn", "relayops.app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "alertfold.app:app", "--host", "0.0.0.0", "--port", "8000"]

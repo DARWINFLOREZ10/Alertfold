@@ -7,7 +7,7 @@ from typing import Callable
 
 from .db import Database
 
-logger = logging.getLogger("relayops.worker")
+logger = logging.getLogger("alertfold.worker")
 
 
 def utcnow() -> datetime:

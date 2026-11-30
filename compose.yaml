@@ -2,11 +2,11 @@ services:
   api:
     build: .
     environment:
-      RELAYOPS_DB: /app/data/relayops.db
+      ALERTFOLD_DB: /app/data/alertfold.db
     ports:
       - "8000:8000"
     volumes:
-      - relayops-data:/app/data
+      - alertfold-data:/app/data
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
       interval: 10s
@@ -14,12 +14,12 @@ services:
       retries: 3
   worker:
     build: .
-    command: ["python", "-m", "relayops.cli", "worker"]
+    command: ["python", "-m", "alertfold.cli", "worker"]
     environment:
-      RELAYOPS_DB: /app/data/relayops.db
+      ALERTFOLD_DB: /app/data/alertfold.db
     volumes:
-      - relayops-data:/app/data
+      - alertfold-data:/app/data
     depends_on:
       - api
 volumes:
-  relayops-data:
+  alertfold-data:

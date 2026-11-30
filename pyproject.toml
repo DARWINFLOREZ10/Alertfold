@@ -1,9 +1,14 @@
 [project]
-name = "relayops"
+name = "alertfold"
 version = "0.1.0"
-description = "Incident intake and escalation service"
+description = "Incident intake that deduplicates signed alerts, groups storms into one incident, and delivers notifications through a transactional outbox"
+readme = "README.md"
+authors = [{ name = "Darwin Cardenas Florez" }]
 requires-python = ">=3.11"
 dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1"]
+
+[project.scripts]
+alertfold = "alertfold.cli:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10", "httpx>=0.27,<1"]

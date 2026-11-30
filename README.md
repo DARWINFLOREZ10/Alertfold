@@ -33,15 +33,15 @@ Python 3.11 or newer.
 python -m venv .venv
 source .venv/bin/activate
 pip install -e '.[dev]'
-python -m relayops.cli bootstrap --tenant demo
-uvicorn relayops.app:app --reload
+python -m alertfold.cli bootstrap --tenant demo
+uvicorn alertfold.app:app --reload
 ```
 
-The bootstrap command prints an admin token and webhook secret once. In another terminal, `python -m relayops.cli worker`. Interactive docs: `http://127.0.0.1:8000/docs`.
+The bootstrap command prints an admin token and webhook secret once. In another terminal, `python -m alertfold.cli worker`. Interactive docs: `http://127.0.0.1:8000/docs`.
 
-`docker compose up --build`, then `docker compose run --rm api python -m relayops.cli bootstrap --tenant demo`.
+`docker compose up --build`, then `docker compose run --rm api python -m alertfold.cli bootstrap --tenant demo`.
 
-Sign the raw JSON body with HMAC-SHA256 and send `X-Relay-Signature: sha256=<hex>` to `POST /v1/services/{service_id}/events`. Fields: `external_id`, `fingerprint`, `title`, `severity` (`low`, `medium`, `high`, `critical`). Move an incident with `acknowledge` then `resolve`, body `{"version":1}`.
+Sign the raw JSON body with HMAC-SHA256 and send `X-Alertfold-Signature: sha256=<hex>` to `POST /v1/services/{service_id}/events`. Fields: `external_id`, `fingerprint`, `title`, `severity` (`low`, `medium`, `high`, `critical`). Move an incident with `acknowledge` then `resolve`, body `{"version":1}`.
 
 ## Tests
 
