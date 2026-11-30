@@ -34,7 +34,7 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -e '.[dev]'
 python -m alertfold.cli bootstrap --tenant demo
-uvicorn alertfold.app:app --reload
+uvicorn --factory alertfold.app:create_app --reload
 ```
 
 The bootstrap command prints an admin token and webhook secret once. In another terminal, `python -m alertfold.cli worker`. Interactive docs: `http://127.0.0.1:8000/docs`.

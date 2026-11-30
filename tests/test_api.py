@@ -5,11 +5,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from alertfold.app import create_app
+from alertfold.config import Settings
 
 
 @pytest.fixture
 def context(tmp_path):
-    app = create_app(str(tmp_path / "test.db"))
+    app = create_app(Settings(db_path=str(tmp_path / "test.db")))
     db = app.state.db
     with db.transaction() as conn:
         conn.execute("INSERT INTO tenants VALUES (?,?,?)", ("t1", "One", "secret-one"))
@@ -103,3 +104,17 @@ def test_service_permissions(context):
     assert client.post("/v1/services", json={"name": "Billing"}, headers=auth("t2", "viewer")).status_code == 403
     assert client.post("/v1/services", json={"name": "Billing"}, headers=auth()).status_code == 201
     assert client.post("/v1/services", json={"name": "Billing"}, headers=auth()).status_code == 409
+
+
+def test_errors_share_one_shape(context):
+    client, _ = context
+    missing_token = client.get("/v1/incidents")
+    assert missing_token.status_code == 401
+    assert missing_token.json() == {"error": {"code": "unauthorized", "message": "Bearer token required"}}
+    unknown_route = client.post("/v1/incidents/x/reopen", headers=auth(), json={"version": 1})
+    assert unknown_route.status_code == 404
+    assert unknown_route.json()["error"]["code"] == "not_found"
+    bad_filter = client.get("/v1/incidents?limit=0", headers=auth())
+    assert bad_filter.status_code == 422
+    assert bad_filter.json()["error"]["code"] == "validation_error"
+    assert bad_filter.json()["error"]["details"][0]["location"] == ["query", "limit"]

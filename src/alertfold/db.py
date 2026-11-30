@@ -1,11 +1,12 @@
+import json
 import sqlite3
+import uuid
+from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
-
 SCHEMA = """
-PRAGMA journal_mode=WAL;
-PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS tenants (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, webhook_secret TEXT NOT NULL
 );
@@ -47,15 +48,24 @@ CREATE TABLE IF NOT EXISTS outbox (
 """
 
 
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+def new_id() -> str:
+    return str(uuid.uuid4())
+
+
 class Database:
-    def __init__(self, path: str):
+    def __init__(self, path: str) -> None:
         self.path = path
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
 
     @contextmanager
-    def connect(self):
+    def connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(self.path, timeout=5, isolation_level=None)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
@@ -65,7 +75,7 @@ class Database:
             conn.close()
 
     @contextmanager
-    def transaction(self):
+    def transaction(self) -> Iterator[sqlite3.Connection]:
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
@@ -74,3 +84,37 @@ class Database:
             except BaseException:
                 conn.rollback()
                 raise
+
+
+def record_audit(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    incident_id: str,
+    actor: str,
+    action: str,
+    occurred_at: str,
+    detail: str = "",
+) -> None:
+    conn.execute(
+        "INSERT INTO audit (tenant_id, incident_id, actor, action, occurred_at, detail)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (tenant_id, incident_id, actor, action, occurred_at, detail),
+    )
+
+
+def enqueue_notification(
+    conn: sqlite3.Connection, tenant_id: str, incident_id: str, kind: str, created_at: str
+) -> None:
+    conn.execute(
+        "INSERT INTO outbox (id, tenant_id, incident_id, kind, payload, status, attempts,"
+        " due_at, created_at) VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, ?)",
+        (
+            new_id(),
+            tenant_id,
+            incident_id,
+            kind,
+            json.dumps({"incident_id": incident_id}),
+            created_at,
+            created_at,
+        ),
+    )
