@@ -6,3 +6,5 @@ __pycache__/
 .env
 data/
 *.egg-info/
+.mypy_cache/
+.ruff_cache/

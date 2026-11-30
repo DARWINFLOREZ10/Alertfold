@@ -1,5 +1,7 @@
 # Alertfold
 
+[![CI](https://github.com/DARWINFLOREZ10/Alertfold/actions/workflows/ci.yml/badge.svg)](https://github.com/DARWINFLOREZ10/Alertfold/actions/workflows/ci.yml)
+
 Incident intake for alerts that arrive more than once. I deduplicate events, group a storm into one open incident, and record a notification intent in the same transaction as the incident.
 
 **Status:** I built this as a portfolio system. One host, SQLite, a log-only delivery adapter. It is not a production on-call platform.
@@ -12,10 +14,13 @@ External monitors retry. Two responders edit the same incident. A notification s
 
 ```mermaid
 flowchart LR
-  Source[Alert source] -->|HMAC event| API[FastAPI]
+  Source[Alert source] -->|HMAC event| API
   User[Responder] -->|Bearer token| API
-  API --> DB[(SQLite)]
-  Worker[Outbox worker] --> DB
+  subgraph Process[alertfold serve]
+    API[FastAPI] --- Worker[Outbox worker]
+  end
+  API --> DB[(SQLite file)]
+  Worker --> DB
   Worker --> Delivery[Log adapter]
 ```
 
@@ -24,6 +29,10 @@ flowchart LR
 - **Tenancy.** API tokens are stored as SHA-256 hashes and carry `viewer`, `responder`, or `admin`. Queries constrain on `tenant_id`. Webhooks use a per-tenant HMAC secret, compared in constant time. Bodies over 64 KiB are rejected before the signature check.
 - **Conflicts.** Acknowledge and resolve require the current version. A stale write returns 409. The transition and its outbox row commit together.
 - **Delivery.** The worker leases a due row for 30 seconds, retries with capped backoff, and marks the message `dead` after five failures. `POST /v1/outbox/{id}/requeue` (admin) puts a dead message back to `pending` with attempts reset. The adapter logs the payload. A real receiver should dedupe on the outbox id.
+- **One process.** With `ALERTFOLD_EMBEDDED_WORKER=true` the worker runs inside the API lifespan and stops with it, waiting for the message in flight. That is how it runs on Render, where each service has its own filesystem. `alertfold worker` runs the same loop on its own for local work.
+- **Errors and logs.** Every error body is `{"error": {"code": ..., "message": ...}}`, with `details` on validation errors. The API, uvicorn and the worker write one JSON object per line.
+
+The code is split by concern under `src/alertfold/`: `config` reads and validates the environment, `security` owns tokens, roles and HMAC, `routes/` holds one module per resource, `db` owns the schema and its version, and `worker` owns dispatch.
 
 ## Run
 
@@ -33,26 +42,76 @@ Python 3.11 or newer.
 python -m venv .venv
 source .venv/bin/activate
 pip install -e '.[dev]'
-python -m relayops.cli bootstrap --tenant demo
-uvicorn relayops.app:app --reload
+alertfold bootstrap --tenant demo
+alertfold serve --reload
 ```
 
-The bootstrap command prints an admin token and webhook secret once. In another terminal, `python -m relayops.cli worker`. Interactive docs: `http://127.0.0.1:8000/docs`.
+The bootstrap command prints an admin token and webhook secret once. In another terminal, `alertfold worker`, or start the API with `ALERTFOLD_EMBEDDED_WORKER=true` to run both in one process. Interactive docs: `http://127.0.0.1:8000/docs`. Liveness is `GET /health/live`; readiness, `GET /health/ready`, also checks that the database answers and the schema is at the current version.
 
-`docker compose up --build`, then `docker compose run --rm api python -m relayops.cli bootstrap --tenant demo`.
+With Docker: `docker compose up --build`, then `docker compose run --rm api alertfold bootstrap --tenant demo`.
 
-Sign the raw JSON body with HMAC-SHA256 and send `X-Relay-Signature: sha256=<hex>` to `POST /v1/services/{service_id}/events`. Fields: `external_id`, `fingerprint`, `title`, `severity` (`low`, `medium`, `high`, `critical`). Move an incident with `acknowledge` then `resolve`, body `{"version":1}`.
+### Sending an event
+
+Sign the raw JSON body with HMAC-SHA256 using the tenant webhook secret, and send `X-Alertfold-Signature: sha256=<hex>` to `POST /v1/services/{service_id}/events`. Fields: `external_id`, `fingerprint`, `title`, `severity` (`low`, `medium`, `high`, `critical`). The signature covers the exact bytes sent, so I sign the same string that `curl` posts. With `TOKEN` and `SECRET` exported from the bootstrap output:
+
+```bash
+BASE=http://127.0.0.1:8000
+
+SERVICE_ID=$(curl -s -X POST "$BASE/v1/services" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"payments"}' | python -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+
+BODY='{"external_id":"chk-1","fingerprint":"payments-5xx","title":"Payment API 5xx above 2%","severity":"high"}'
+SIGNATURE="sha256=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | sed 's/^.* //')"
+
+curl -s -X POST "$BASE/v1/services/$SERVICE_ID/events" \
+  -H "X-Alertfold-Signature: $SIGNATURE" -H 'Content-Type: application/json' \
+  -d "$BODY"
+```
+
+The response is `202` with `event_id`, `incident_id` and `"duplicate": false`; sending the same body again returns the original `event_id` with `"duplicate": true`. Without `openssl`, the same signature comes from `python -c 'import hmac, hashlib, sys; print(hmac.new(sys.argv[1].encode(), sys.argv[2].encode(), hashlib.sha256).hexdigest())' "$SECRET" "$BODY"`.
+
+Move an incident with `POST /v1/incidents/{id}/acknowledge` then `/resolve`, body `{"version":1}` and then `{"version":2}`. `GET /v1/incidents/{id}/audit` shows who did what.
+
+## Deploy
+
+`render.yaml` is a Render Blueprint for one Docker web service on the free instance type, with the embedded worker on and `/health/ready` as the health check.
+
+I chose the free plan for the live demo and accepted what it costs: there is no persistent disk, so the SQLite file lives in the container and is gone after every deploy and every idle spin-down. The startup bootstrap is what makes that acceptable. Each start recreates the configured tenant and admin token from the environment, so the same credentials always work, and only services and incidents from earlier sessions disappear. The first request after an idle period waits for the instance to start.
+
+1. Generate the admin token and webhook secret, once each:
+   ```bash
+   python -c "import secrets; print(secrets.token_urlsafe(32))"
+   ```
+2. In the Render dashboard choose **New > Blueprint**, connect this repository and select the `main` branch.
+3. Render reads `render.yaml` and asks for the three `sync: false` values: the tenant name and the two values from step 1. Keep them in a password manager; Render stores them, the database keeps only the token hash.
+4. Apply the Blueprint. Every start makes sure the tenant and the admin token exist. On the free plan the file is new each time, so they are created again with the same values; on a persistent disk later starts find them and change nothing. The variables stay set either way.
+5. Open `/health/ready` on the URL Render assigns, then set `BASE` to that URL and run the event example above.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `ALERTFOLD_DB` | `data/alertfold.db` (`/app/data/alertfold.db` in the image) | SQLite file. On the free Render plan it is reset on every start. |
+| `ALERTFOLD_EMBEDDED_WORKER` | `false` | Run the outbox worker inside the API process. |
+| `ALERTFOLD_WORKER_INTERVAL` | `1` | Seconds the worker waits when nothing is due. |
+| `ALERTFOLD_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. |
+| `ALERTFOLD_BOOTSTRAP_TENANT` | unset | Tenant created at startup if no tenant has that name. |
+| `ALERTFOLD_BOOTSTRAP_ADMIN_TOKEN` | unset | Admin token for that tenant, stored as a hash. At least 32 characters. |
+| `ALERTFOLD_BOOTSTRAP_WEBHOOK_SECRET` | unset | HMAC secret for that tenant's events. At least 32 characters. Never rotated by a restart. |
+| `PORT` | `8000` | Port the image listens on. Render sets it. |
+
+The three bootstrap variables are all set or all unset; a partial set stops the process at startup. Bootstrap logs the tenant id, never the token or the secret.
 
 ## Tests
 
-`pytest -q` covers rejected signatures, idempotency, grouping, tenant isolation, roles, optimistic concurrency, the 64 KiB cap, outbox retry, dead-letter, and requeue. CI runs that suite.
+`pytest -q` covers rejected signatures, idempotency, grouping, tenant isolation, roles, optimistic concurrency, the 64 KiB cap, outbox retry, dead-letter, requeue, the error shape, the embedded worker's delivery and shutdown, idempotent bootstrap without secrets in the logs, and the health probes. CI runs `ruff check`, `ruff format --check`, `mypy` in strict mode and that suite, then builds the image and waits for `/health/ready` from a running container.
 
 ## Limits
 
-At-least-once delivery: a crash after the adapter runs and before `delivered` is written can send twice. Dead messages stay dead until an admin requeues them. SQLite and the log adapter are the scope, not a stepping stone that is already implied. More than one API or worker process needs PostgreSQL, a real lease, row-level security, and a receiver that dedupes. Tokens and the database file must not be committed. Assume TLS at a reverse proxy.
+At-least-once delivery: a crash after the adapter runs and before `delivered` is written can send twice. Dead messages stay dead until an admin requeues them. SQLite and the log adapter are the scope, not a stepping stone that is already implied. More than one API or worker process needs PostgreSQL, a real lease, row-level security, and a receiver that dedupes. The live demo on Render's free plan keeps no data across restarts: deduplication and incident history only hold within one running instance. A durable deployment needs a persistent disk with one instance, which keeps every decision here unchanged. Tokens and the database file must not be committed. TLS ends at Render's proxy, or at a reverse proxy elsewhere.
 
 ## Decisions
 
 - [ADR 001 Transactional outbox](docs/adr-001-transactional-outbox.md)
 - [ADR 002 Tenant boundaries](docs/adr-002-tenant-boundaries.md)
 - [ADR 003 SQLite boundary](docs/adr-003-sqlite-boundary.md)
+- [ADR 004 Embedded outbox worker](docs/adr-004-embedded-worker.md)
