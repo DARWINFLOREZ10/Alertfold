@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 
-from relayops.db import Database
-from relayops.worker import dispatch_one
+from alertfold.db import Database
+from alertfold.worker import dispatch_one
 
 
 def test_worker_retries_then_delivers(tmp_path):

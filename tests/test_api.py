@@ -4,7 +4,7 @@ import hmac
 import pytest
 from fastapi.testclient import TestClient
 
-from relayops.app import create_app
+from alertfold.app import create_app
 
 
 @pytest.fixture
@@ -28,7 +28,7 @@ def auth(tenant="t1", role="admin"):
 def ingest(client, external_id="e1", fingerprint="payment-errors", secret="secret-one"):
     raw = ('{"external_id":"' + external_id + '","fingerprint":"' + fingerprint + '","title":"Payment failures","severity":"high"}').encode()
     signature = "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
-    return client.post("/v1/services/s1/events", content=raw, headers={"X-Relay-Signature": signature, "Content-Type": "application/json"})
+    return client.post("/v1/services/s1/events", content=raw, headers={"X-Alertfold-Signature": signature, "Content-Type": "application/json"})
 
 
 def test_signed_ingest_deduplicates_and_groups(context):
@@ -46,7 +46,7 @@ def test_signed_ingest_deduplicates_and_groups(context):
 
 def test_auth_tenant_isolation_and_state_conflict(context):
     client, _ = context
-    assert client.post("/v1/services/s1/events", json={}, headers={"X-Relay-Signature": "bad"}).status_code == 401
+    assert client.post("/v1/services/s1/events", json={}, headers={"X-Alertfold-Signature": "bad"}).status_code == 401
     incident_id = ingest(client).json()["incident_id"]
     assert client.get("/v1/incidents", headers=auth("t2", "viewer")).json() == []
     assert client.get(f"/v1/incidents/{incident_id}/audit", headers=auth("t2", "viewer")).status_code == 404
@@ -75,7 +75,7 @@ def test_requeue_dead_letter_is_tenant_scoped_and_body_is_capped(context):
     response = client.post(f"/v1/outbox/{message_id}/requeue", headers=auth())
     assert response.status_code == 200
     assert response.json() == {"id": message_id, "status": "pending"}
-    from relayops.worker import dispatch_one
+    from alertfold.worker import dispatch_one
 
     assert dispatch_one(db, lambda _message_id, _payload: None)
     with db.connect() as conn:
@@ -87,13 +87,13 @@ def test_requeue_dead_letter_is_tenant_scoped_and_body_is_capped(context):
     capped = client.post(
         "/v1/services/s1/events",
         content=oversized,
-        headers={"X-Relay-Signature": "sha256=00", "Content-Type": "application/json"},
+        headers={"X-Alertfold-Signature": "sha256=00", "Content-Type": "application/json"},
     )
     assert capped.status_code == 413
     at_limit = client.post(
         "/v1/services/s1/events",
         content=b"y" * 65536,
-        headers={"X-Relay-Signature": "sha256=00", "Content-Type": "application/json"},
+        headers={"X-Alertfold-Signature": "sha256=00", "Content-Type": "application/json"},
     )
     assert at_limit.status_code == 401
 

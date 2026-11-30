@@ -14,7 +14,7 @@ def main():
     parser.add_argument("command", choices=["bootstrap", "worker"])
     parser.add_argument("--tenant", default="demo")
     args = parser.parse_args()
-    db = Database(os.getenv("RELAYOPS_DB", "data/relayops.db"))
+    db = Database(os.getenv("ALERTFOLD_DB", "data/alertfold.db"))
     if args.command == "worker":
         logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s %(message)s')
         run(db)

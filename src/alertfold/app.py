@@ -37,7 +37,7 @@ class TransitionIn(BaseModel):
 
 def create_app(database_path: str | None = None) -> FastAPI:
     app = FastAPI(title="Alertfold", version="0.1.0")
-    db = Database(database_path or os.getenv("RELAYOPS_DB", "data/relayops.db"))
+    db = Database(database_path or os.getenv("ALERTFOLD_DB", "data/alertfold.db"))
     app.state.db = db
 
     def principal(authorization: str = Header(default="")) -> dict:
@@ -80,7 +80,7 @@ def create_app(database_path: str | None = None) -> FastAPI:
         return [dict(row) for row in rows]
 
     @app.post("/v1/services/{service_id}/events", status_code=202)
-    async def ingest(service_id: str, request: Request, x_relay_signature: str = Header(default="")):
+    async def ingest(service_id: str, request: Request, x_alertfold_signature: str = Header(default="")):
         raw = await request.body()
         if len(raw) > 65536:
             raise HTTPException(413, "Event body too large")
@@ -89,7 +89,7 @@ def create_app(database_path: str | None = None) -> FastAPI:
         if row is None:
             raise HTTPException(404, "Service not found")
         expected = "sha256=" + hmac.new(row["webhook_secret"].encode(), raw, hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(expected, x_relay_signature):
+        if not hmac.compare_digest(expected, x_alertfold_signature):
             raise HTTPException(401, "Invalid signature")
         try:
             event = EventIn.model_validate_json(raw)
