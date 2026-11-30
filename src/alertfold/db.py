@@ -6,7 +6,11 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-SCHEMA = """
+# Each entry is applied once, in order, and recorded in PRAGMA user_version.
+# Statements stay idempotent so databases created before versioning upgrade
+# cleanly to version 1.
+MIGRATIONS: tuple[str, ...] = (
+    """
 CREATE TABLE IF NOT EXISTS tenants (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, webhook_secret TEXT NOT NULL
 );
@@ -45,7 +49,14 @@ CREATE TABLE IF NOT EXISTS outbox (
   attempts INTEGER NOT NULL DEFAULT 0, due_at TEXT NOT NULL,
   created_at TEXT NOT NULL, delivered_at TEXT
 );
-"""
+""",
+)
+SCHEMA_VERSION = len(MIGRATIONS)
+
+
+def schema_version(conn: sqlite3.Connection) -> int:
+    version: int = conn.execute("PRAGMA user_version").fetchone()[0]
+    return version
 
 
 def utcnow() -> datetime:
@@ -60,9 +71,24 @@ class Database:
     def __init__(self, path: str) -> None:
         self.path = path
         Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.migrate()
+
+    def migrate(self) -> None:
         with self.connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
-            conn.executescript(SCHEMA)
+            current = schema_version(conn)
+            for version, script in enumerate(MIGRATIONS[current:], start=current + 1):
+                conn.executescript(
+                    f"BEGIN IMMEDIATE;\n{script}\nPRAGMA user_version={version};\nCOMMIT;"
+                )
+
+    def is_ready(self) -> bool:
+        try:
+            with self.connect() as conn:
+                conn.execute("SELECT 1")
+                return schema_version(conn) == SCHEMA_VERSION
+        except sqlite3.Error:
+            return False
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
