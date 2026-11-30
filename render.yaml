@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: alertfold
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health/ready
+    numInstances: 1
+    disk:
+      name: alertfold-data
+      mountPath: /app/data
+      sizeGB: 1
+    envVars:
+      - key: ALERTFOLD_DB
+        value: /app/data/alertfold.db
+      - key: ALERTFOLD_EMBEDDED_WORKER
+        value: "true"
+      - key: ALERTFOLD_LOG_LEVEL
+        value: INFO
+      - key: ALERTFOLD_BOOTSTRAP_TENANT
+        sync: false
+      - key: ALERTFOLD_BOOTSTRAP_ADMIN_TOKEN
+        sync: false
+      - key: ALERTFOLD_BOOTSTRAP_WEBHOOK_SECRET
+        sync: false
