@@ -2,24 +2,10 @@ services:
   api:
     build: .
     environment:
-      ALERTFOLD_DB: /app/data/alertfold.db
+      ALERTFOLD_EMBEDDED_WORKER: "true"
     ports:
       - "8000:8000"
     volumes:
       - alertfold-data:/app/data
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready')"]
-      interval: 10s
-      timeout: 3s
-      retries: 3
-  worker:
-    build: .
-    command: ["python", "-m", "alertfold.cli", "worker"]
-    environment:
-      ALERTFOLD_DB: /app/data/alertfold.db
-    volumes:
-      - alertfold-data:/app/data
-    depends_on:
-      - api
 volumes:
   alertfold-data:
