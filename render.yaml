@@ -2,15 +2,10 @@ services:
   - type: web
     name: alertfold
     runtime: docker
-    plan: starter
+    plan: free
     dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /health/ready
-    numInstances: 1
-    disk:
-      name: alertfold-data
-      mountPath: /app/data
-      sizeGB: 1
     envVars:
       - key: ALERTFOLD_DB
         value: /app/data/alertfold.db
