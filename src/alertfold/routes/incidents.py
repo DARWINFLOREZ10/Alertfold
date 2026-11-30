@@ -37,12 +37,16 @@ def list_incidents(
 def acknowledge(
     incident_id: str, body: TransitionIn, db: DbDep, principal: Responder
 ) -> TransitionOut:
-    return transition(db, principal, incident_id, body.version, "acknowledge", "open", "acknowledged")
+    return transition(
+        db, principal, incident_id, body.version, "acknowledge", "open", "acknowledged"
+    )
 
 
 @router.post("/{incident_id}/resolve")
 def resolve(incident_id: str, body: TransitionIn, db: DbDep, principal: Responder) -> TransitionOut:
-    return transition(db, principal, incident_id, body.version, "resolve", "acknowledged", "resolved")
+    return transition(
+        db, principal, incident_id, body.version, "resolve", "acknowledged", "resolved"
+    )
 
 
 @router.get("/{incident_id}/audit")
@@ -87,5 +91,7 @@ def transition(
             (target, timestamp, incident_id, principal.tenant_id),
         )
         record_audit(conn, principal.tenant_id, incident_id, principal.role, action, timestamp)
-        enqueue_notification(conn, principal.tenant_id, incident_id, f"incident_{target}", timestamp)
+        enqueue_notification(
+            conn, principal.tenant_id, incident_id, f"incident_{target}", timestamp
+        )
     return TransitionOut(id=incident_id, status=target, version=version + 1)

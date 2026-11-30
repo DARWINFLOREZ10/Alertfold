@@ -34,9 +34,7 @@ def signature_matches(secret: str, body: bytes, signature: str) -> bool:
 def current_principal(db: DbDep, authorization: Annotated[str, Header()] = "") -> Principal:
     scheme, _, token = authorization.partition(" ")
     if scheme != "Bearer" or not token:
-        raise ApiError(
-            401, "unauthorized", "Bearer token required", {"WWW-Authenticate": "Bearer"}
-        )
+        raise ApiError(401, "unauthorized", "Bearer token required", {"WWW-Authenticate": "Bearer"})
     with db.connect() as conn:
         row = conn.execute(
             "SELECT tenant_id, role FROM api_keys WHERE token_hash = ?", (hash_token(token),)
