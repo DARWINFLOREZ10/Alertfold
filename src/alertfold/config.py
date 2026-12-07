@@ -12,6 +12,7 @@ _BOOTSTRAP_VARS = (
     "ALERTFOLD_BOOTSTRAP_WEBHOOK_SECRET",
 )
 MIN_SECRET_LENGTH = 32
+DEFAULT_SANDBOX_LIMIT = 200
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,8 @@ class Settings:
     embedded_worker: bool = False
     worker_interval: float = 1.0
     bootstrap: BootstrapSettings | None = None
+    sandbox: bool = False
+    sandbox_limit: int = DEFAULT_SANDBOX_LIMIT
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] = os.environ) -> "Settings":
@@ -40,6 +43,8 @@ class Settings:
             embedded_worker=_flag(environ, "ALERTFOLD_EMBEDDED_WORKER"),
             worker_interval=_positive_float(environ, "ALERTFOLD_WORKER_INTERVAL", 1.0),
             bootstrap=_bootstrap(environ),
+            sandbox=_flag(environ, "ALERTFOLD_SANDBOX"),
+            sandbox_limit=_positive_int(environ, "ALERTFOLD_SANDBOX_LIMIT", DEFAULT_SANDBOX_LIMIT),
         )
 
 
@@ -77,3 +82,12 @@ def _positive_float(environ: Mapping[str, str], name: str, default: float) -> fl
     if value <= 0:
         raise ValueError(f"{name} must be a positive number of seconds")
     return value
+
+
+def _positive_int(environ: Mapping[str, str], name: str, default: int) -> int:
+    raw = environ.get(name)
+    if raw is None:
+        return default
+    if not raw.strip().isdigit() or int(raw) <= 0:
+        raise ValueError(f"{name} must be a positive integer")
+    return int(raw)
