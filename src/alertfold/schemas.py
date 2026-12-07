@@ -71,3 +71,31 @@ class AuditEntry(BaseModel):
 class RequeueOut(BaseModel):
     id: str
     status: Literal["pending"]
+
+
+class SampleEvent(BaseModel):
+    body: str
+    signature: str
+
+
+class SandboxOut(BaseModel):
+    tenant_id: str
+    admin_token: str
+    webhook_secret: str
+    service_id: str
+    sample_event: SampleEvent
+
+
+class ErrorDetail(BaseModel):
+    location: list[str | int]
+    message: str
+
+
+class ErrorInfo(BaseModel):
+    code: str
+    message: str
+    details: list[ErrorDetail] | None = None
+
+
+class ErrorOut(BaseModel):
+    error: ErrorInfo
