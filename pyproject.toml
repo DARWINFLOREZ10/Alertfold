@@ -1,6 +1,6 @@
 [project]
 name = "alertfold"
-version = "0.2.0"
+version = "0.3.0"
 description = "Incident intake that deduplicates signed alerts, groups storms into one incident, and delivers notifications through a transactional outbox"
 readme = "README.md"
 authors = [{ name = "Darwin Cardenas Florez" }]

@@ -22,6 +22,14 @@ router = APIRouter(prefix="/v1/services", tags=["events"])
     status_code=202,
     response_model=EventAccepted,
     response_model_exclude_none=True,
+    # The handler reads the raw body to verify the signature, so FastAPI cannot
+    # infer the request schema. Declaring it lets /docs send an event.
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {"schema": EventIn.model_json_schema()}},
+        }
+    },
 )
 async def ingest_event(
     service_id: str,

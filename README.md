@@ -4,7 +4,7 @@
 
 Incident intake for alerts that arrive more than once. I deduplicate events, group a storm into one open incident, and record a notification intent in the same transaction as the incident.
 
-**Live:** https://alertfold.onrender.com (interactive docs at [/docs](https://alertfold.onrender.com/docs)). It runs on Render's free plan, so the first request after an idle period takes up to a minute and the demo data resets; see [Deploy](#deploy).
+**Live:** https://alertfold.onrender.com opens the interactive docs. No account is needed: `POST /v1/sandbox` gives each visitor an isolated tenant, a token and a signed sample event, and the page lists the four steps to go from alert to resolved incident. It runs on Render's free plan, so the first request after an idle period takes up to a minute and the demo data resets; see [Deploy](#deploy).
 
 **Status:** I built this as a portfolio system. One host, SQLite, a log-only delivery adapter. It is not a production on-call platform.
 
@@ -32,9 +32,10 @@ flowchart LR
 - **Conflicts.** Acknowledge and resolve require the current version. A stale write returns 409. The transition and its outbox row commit together.
 - **Delivery.** The worker leases a due row for 30 seconds, retries with capped backoff, and marks the message `dead` after five failures. `POST /v1/outbox/{id}/requeue` (admin) puts a dead message back to `pending` with attempts reset. The adapter logs the payload. A real receiver should dedupe on the outbox id.
 - **One process.** With `ALERTFOLD_EMBEDDED_WORKER=true` the worker runs inside the API lifespan and stops with it, waiting for the message in flight. That is how it runs on Render, where each service has its own filesystem. `alertfold worker` runs the same loop on its own for local work.
-- **Errors and logs.** Every error body is `{"error": {"code": ..., "message": ...}}`, with `details` on validation errors. The API, uvicorn and the worker write one JSON object per line.
+- **Sandbox.** With `ALERTFOLD_SANDBOX=true`, `POST /v1/sandbox` creates a tenant with its own admin token, webhook secret and service, and returns a sample event signed with that secret. Visitors never share my token or each other's data, and the number of sandboxes is capped.
+- **Errors and logs.** Every error body is `{"error": {"code": ..., "message": ...}}`, with `details` on validation errors, and `/docs` documents that shape instead of FastAPI's default. The API, uvicorn and the worker write one JSON object per line.
 
-The code is split by concern under `src/alertfold/`: `config` reads and validates the environment, `security` owns tokens, roles and HMAC, `routes/` holds one module per resource, `db` owns the schema and its version, and `worker` owns dispatch.
+The code is split by concern under `src/alertfold/`: `config` reads and validates the environment, `security` owns tokens, roles and HMAC, `routes/` holds one module per resource (the sandbox included), `db` owns the schema and its version, and `worker` owns dispatch.
 
 ## Run
 
@@ -99,17 +100,19 @@ I chose the free plan for the live demo and accepted what it costs: there is no 
 | `ALERTFOLD_BOOTSTRAP_TENANT` | unset | Tenant created at startup if no tenant has that name. |
 | `ALERTFOLD_BOOTSTRAP_ADMIN_TOKEN` | unset | Admin token for that tenant, stored as a hash. At least 32 characters. |
 | `ALERTFOLD_BOOTSTRAP_WEBHOOK_SECRET` | unset | HMAC secret for that tenant's events. At least 32 characters. Never rotated by a restart. |
+| `ALERTFOLD_SANDBOX` | `false` | Expose `POST /v1/sandbox` so anyone can create an isolated demo tenant. On in `render.yaml`. |
+| `ALERTFOLD_SANDBOX_LIMIT` | `200` | Sandboxes allowed before `POST /v1/sandbox` answers 429. Counted per database, so a restart frees them. |
 | `PORT` | `8000` | Port the image listens on. Render sets it. |
 
 The three bootstrap variables are all set or all unset; a partial set stops the process at startup. Bootstrap logs the tenant id, never the token or the secret.
 
 ## Tests
 
-`pytest -q` covers rejected signatures, idempotency, grouping, tenant isolation, roles, optimistic concurrency, the 64 KiB cap, outbox retry, dead-letter, requeue, the error shape, the embedded worker's delivery and shutdown, idempotent bootstrap without secrets in the logs, and the health probes. CI runs `ruff check`, `ruff format --check`, `mypy` in strict mode and that suite, then builds the image and waits for `/health/ready` from a running container.
+`pytest -q` covers rejected signatures, idempotency, grouping, tenant isolation, roles, optimistic concurrency, the 64 KiB cap, outbox retry, dead-letter, requeue, the error shape, the embedded worker's delivery and shutdown, idempotent bootstrap without secrets in the logs, the health probes, and the sandbox: a full flow with no owner token, isolation between sandboxes, the cap, and the documented request and error bodies. CI runs `ruff check`, `ruff format --check`, `mypy` in strict mode and that suite, then builds the image and waits for `/health/ready` from a running container.
 
 ## Limits
 
-At-least-once delivery: a crash after the adapter runs and before `delivered` is written can send twice. Dead messages stay dead until an admin requeues them. SQLite and the log adapter are the scope, not a stepping stone that is already implied. More than one API or worker process needs PostgreSQL, a real lease, row-level security, and a receiver that dedupes. The live demo on Render's free plan keeps no data across restarts: deduplication and incident history only hold within one running instance. A durable deployment needs a persistent disk with one instance, which keeps every decision here unchanged. Tokens and the database file must not be committed. TLS ends at Render's proxy, or at a reverse proxy elsewhere.
+At-least-once delivery: a crash after the adapter runs and before `delivered` is written can send twice. Dead messages stay dead until an admin requeues them. SQLite and the log adapter are the scope, not a stepping stone that is already implied. More than one API or worker process needs PostgreSQL, a real lease, row-level security, and a receiver that dedupes. The live demo on Render's free plan keeps no data across restarts: deduplication and incident history only hold within one running instance. A durable deployment needs a persistent disk with one instance, which keeps every decision here unchanged. The sandbox is open by design: anyone can create a tenant until the cap, and the cap plus the reset on restart are the only defences against someone filling it. A public deployment that keeps data would need rate limits per client and expiry instead. Tokens and the database file must not be committed. TLS ends at Render's proxy, or at a reverse proxy elsewhere.
 
 ## Decisions
 
@@ -117,3 +120,4 @@ At-least-once delivery: a crash after the adapter runs and before `delivered` is
 - [ADR 002 Tenant boundaries](docs/adr-002-tenant-boundaries.md)
 - [ADR 003 SQLite boundary](docs/adr-003-sqlite-boundary.md)
 - [ADR 004 Embedded outbox worker](docs/adr-004-embedded-worker.md)
+- [ADR 005 Public sandbox](docs/adr-005-public-sandbox.md)
